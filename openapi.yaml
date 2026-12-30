@@ -1,0 +1,310 @@
+openapi: 3.0.3
+info:
+  title: RESTful Order Management Service
+  version: 1.0.0
+  description: >-
+    Richardson Level 3 RESTful Order Management API with JWT Bearer authentication
+    and HATEOAS hypermedia state transitions (INT1405 Lecture 11 Lab).
+servers:
+  - url: http://127.0.0.1:5000
+    description: Local development server
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    TokenRequest:
+      type: object
+      required: [username]
+      properties:
+        username:
+          type: string
+          example: alice
+        role:
+          type: string
+          default: customer
+          example: customer
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          example: 3600
+    OrderInput:
+      type: object
+      required: [item, quantity, total]
+      properties:
+        item:
+          type: string
+          example: Distributed Systems Book
+        quantity:
+          type: integer
+          minimum: 1
+          example: 2
+        total:
+          type: number
+          minimum: 0.01
+          example: 99.5
+    HateoasLink:
+      type: object
+      required: [href, method]
+      properties:
+        href:
+          type: string
+          example: /api/v1/orders/101/pay
+        method:
+          type: string
+          example: POST
+    Order:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 101
+        item:
+          type: string
+          example: Distributed Systems Book
+        quantity:
+          type: integer
+          example: 2
+        total:
+          type: number
+          example: 99.5
+        status:
+          type: string
+          enum: [PENDING, PAID, SHIPPED, CANCELLED]
+        owner:
+          type: string
+          example: alice
+        _links:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/HateoasLink'
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        detail:
+          type: string
+
+paths:
+  /api/v1/auth/token:
+    post:
+      summary: Issue a signed HS256 JWT Bearer token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: JWT issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: Missing or invalid username
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/orders:
+    get:
+      summary: List all orders with HATEOAS links
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Array of orders
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orders:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+        '401':
+          description: Missing or invalid JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      summary: Create a new order in PENDING state
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderInput'
+      responses:
+        '201':
+          description: Order created
+          headers:
+            Location:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Missing or invalid JWT
+
+  /api/v1/orders/{order_id}:
+    parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      summary: Retrieve an order by ID with HATEOAS links
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Order found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          description: Missing or invalid JWT
+        '404':
+          description: Order not found
+    put:
+      summary: Replace a PENDING order (idempotent)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderInput'
+      responses:
+        '200':
+          description: Order updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '400':
+          description: Validation error
+        '401':
+          description: Missing or invalid JWT
+        '404':
+          description: Order not found
+        '409':
+          description: Order is not in PENDING state
+    delete:
+      summary: Delete a PENDING or CANCELLED order
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Order deleted
+        '401':
+          description: Missing or invalid JWT
+        '404':
+          description: Order not found
+        '409':
+          description: Cannot delete a PAID or SHIPPED order
+
+  /api/v1/orders/{order_id}/pay:
+    parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      summary: Transition order from PENDING to PAID
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Order paid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          description: Missing or invalid JWT
+        '404':
+          description: Order not found
+        '409':
+          description: Invalid state transition
+
+  /api/v1/orders/{order_id}/cancel:
+    parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      summary: Transition order from PENDING to CANCELLED
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Order cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          description: Missing or invalid JWT
+        '404':
+          description: Order not found
+        '409':
+          description: Invalid state transition
+
+  /api/v1/orders/{order_id}/ship:
+    parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      summary: Transition order from PAID to SHIPPED
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Order shipped
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '401':
+          description: Missing or invalid JWT
+        '404':
+          description: Order not found
+        '409':
+          description: Invalid state transition
